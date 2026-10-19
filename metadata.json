@@ -1,0 +1,9 @@
+{
+  "name": "ROLLINS // JARVIS Operational Assistant",
+  "description": "Ultra-advanced, hyper-pragmatic, sharp-witted AI operational assistant with reactive Heybot face, persistent memory core, and futuristic HUD interface.",
+  "requestFramePermissions": [
+    "camera",
+    "microphone"
+  ],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
