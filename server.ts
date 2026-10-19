@@ -2,6 +2,7 @@ import express, { Request, Response } from 'express';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
 import Anthropic from '@anthropic-ai/sdk';
+import { createGateway, generateText } from 'ai';
 import dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -46,6 +47,14 @@ if (apiKey && apiKey !== 'MY_GEMINI_API_KEY') {
 }
 
 // Initialize Anthropic Claude client
+const gatewayKey = process.env.VERCEL_AI_GATEWAY_KEY || process.env.AI_GATEWAY_API_KEY;
+const gateway = gatewayKey ? createGateway({ apiKey: gatewayKey }) : null;
+const gatewayModel = process.env.VERCEL_AI_GATEWAY_MODEL || 'google/gemini-3-flash';
+
+if (gateway) {
+  console.log(`[ROLLINS] Vercel AI Gateway initialized with ${gatewayModel}.`);
+}
+
 const anthropicKey = process.env.ANTHROPIC_API_KEY;
 let anthropic: Anthropic | null = null;
 
@@ -70,12 +79,13 @@ app.get('/api/status', (_req: Request, res: Response) => {
     status: 'ONLINE',
     callsign: 'ROLLINS // MARK-VII',
     geminiOnline: !!ai,
+    gatewayOnline: !!gateway,
     claudeOnline: !!anthropic && !anthropicCreditsExhausted,
     ttsQuotaCoolingDown: Date.now() < ttsQuotaExhaustedUntil,
     timestamp: Date.now(),
     uptimeSec: process.uptime(),
-    activeModel: 'gemini-3.8-flash',
-    ttsModel: 'gemini-3.8-flash-lite-tts',
+    activeModel: gateway ? gatewayModel : 'gemini-2.5-flash',
+    ttsModel: 'gemini-2.5-flash-preview-tts',
   });
 });
 
@@ -125,27 +135,27 @@ app.post('/api/chat', async (req: Request, res: Response) => {
       routingReason = decision.reason;
     } else if (provider === 'gemini') {
       targetProvider = 'gemini';
-      targetModel = (!model || model === 'auto') ? 'gemini-3.8-flash' : model;
+      targetModel = (!model || model === 'auto') ? 'gemini-2.5-flash' : model;
       routingReason = 'User pinned to Gemini';
     } else if (provider === 'claude') {
       targetProvider = 'claude';
-      targetModel = (!model || model === 'auto') ? 'claude-3-5-sonnet-20241022' : model;
+      targetModel = (!model || model === 'auto') ? 'claude-3-5-sonnet-latest' : model;
       routingReason = 'User pinned to Claude';
     }
 
     // Safety guard: ensure targetModel is never 'auto' or invalid
     if (!targetModel || targetModel === 'auto') {
-      targetModel = targetProvider === 'claude' ? 'claude-3-5-sonnet-20241022' : 'gemini-3.8-flash';
+      targetModel = targetProvider === 'claude' ? 'claude-3-5-sonnet-latest' : 'gemini-2.5-flash';
     }
 
-    let effectiveProvider = targetProvider;
+    let effectiveProvider: string = targetProvider;
     let effectiveModel = targetModel;
     let wasInterchanged = false;
 
     // Helper: Execute Claude with credit error detection
     const runClaude = async (mod?: string): Promise<string> => {
       if (!anthropic || anthropicCreditsExhausted) return '';
-      const claudeModel = (!mod || mod === 'auto') ? 'claude-3-5-sonnet-20241022' : mod;
+      const claudeModel = (!mod || mod === 'auto') ? 'claude-3-5-sonnet-latest' : mod;
       const claudeMessages: any[] = history.slice(-6).map((h) => ({
         role: h.role === 'assistant' ? 'assistant' : 'user',
         content: h.text,
@@ -224,7 +234,7 @@ app.post('/api/chat', async (req: Request, res: Response) => {
       ];
 
       // CRITICAL: Ensure model name is never 'auto'
-      const modelToUse = (!mod || mod === 'auto') ? 'gemini-3.8-flash' : mod;
+      const modelToUse = (!mod || mod === 'auto') ? 'gemini-2.5-flash' : mod;
 
       try {
         const response = await ai.models.generateContent({
@@ -256,8 +266,53 @@ app.post('/api/chat', async (req: Request, res: Response) => {
       }
     };
 
+    // Prioritize Vercel AI Gateway: one responsive model route with provider-side failover.
+    const runGateway = async (): Promise<string> => {
+      if (!gateway) return '';
+      const messages = history.slice(-6).map((h) => ({
+        role: h.role,
+        content: h.text,
+      })) as Array<{ role: 'user' | 'assistant'; content: string }>;
+      const userContent = imageBase64
+        ? [
+            { type: 'text' as const, text: message },
+            {
+              type: 'image' as const,
+              image: imageBase64,
+            },
+          ]
+        : message;
+      const result = await generateText({
+        model: gateway(gatewayModel),
+        system: systemPrompt,
+        messages: [...messages, { role: 'user', content: userContent }],
+        temperature: 0.7,
+        maxOutputTokens: 300,
+        providerOptions: {
+          gateway: {
+            models: [gatewayModel, 'google/gemini-2.5-flash', 'openai/gpt-4.1-mini'],
+            order: ['google', 'openai', 'anthropic'],
+            serviceTier: 'priority',
+          },
+        },
+      });
+      return result.text;
+    };
+
+    if (gateway) {
+      try {
+        rawReply = await runGateway();
+        effectiveProvider = 'vercel-ai-gateway';
+        effectiveModel = gatewayModel;
+        routingReason = 'Vercel AI Gateway priority route';
+      } catch (gatewayErr: any) {
+        console.warn('[ROLLINS] Vercel AI Gateway unavailable, using direct provider failover:', gatewayErr?.message || gatewayErr);
+        wasInterchanged = true;
+      }
+    }
+
     // Execute according to autonomous target provider, with dynamic interchanging
-    if (targetProvider === 'claude' && !anthropicCreditsExhausted && anthropic) {
+    if (!rawReply && targetProvider === 'claude' && !anthropicCreditsExhausted && anthropic) {
       try {
         rawReply = await runClaude(targetModel);
       } catch (err: any) {
@@ -268,20 +323,20 @@ app.post('/api/chat', async (req: Request, res: Response) => {
       // If Claude failed or didn't return, seamlessly interchange to Gemini
       if (!rawReply && ai) {
         try {
-          rawReply = await runGemini('gemini-3.8-flash');
+          rawReply = await runGemini('gemini-2.5-flash');
           effectiveProvider = 'gemini';
-          effectiveModel = 'gemini-3.8-flash';
-          routingReason = 'Autonomously interchanged to Gemini 3.8 Flash failover';
+          effectiveModel = 'gemini-2.5-flash';
+          routingReason = 'Autonomously interchanged to Gemini 2.5 Flash failover';
         } catch (geminiErr: any) {
           console.warn('[ROLLINS] Gemini failover error:', geminiErr?.message || geminiErr);
         }
       }
-    } else {
+    } else if (!rawReply) {
       // Primary is Gemini (or Claude credits were already known to be exhausted)
       if (targetProvider === 'claude' && (anthropicCreditsExhausted || !anthropic)) {
         wasInterchanged = true;
         effectiveProvider = 'gemini';
-        targetModel = 'gemini-3.8-flash';
+        targetModel = 'gemini-2.5-flash';
         routingReason = 'Autonomously routed to Gemini (Claude credits exhausted)';
       }
 
@@ -295,9 +350,9 @@ app.post('/api/chat', async (req: Request, res: Response) => {
       // If Gemini failed or didn't return, seamlessly interchange to Claude ONLY if Claude is available with credits
       if (!rawReply && anthropic && !anthropicCreditsExhausted) {
         try {
-          rawReply = await runClaude('claude-3-5-sonnet-20241022');
+          rawReply = await runClaude('claude-3-5-sonnet-latest');
           effectiveProvider = 'claude';
-          effectiveModel = 'claude-3-5-sonnet-20241022';
+          effectiveModel = 'claude-3-5-sonnet-latest';
           routingReason = 'Autonomously interchanged to Claude 3.5 failover';
           wasInterchanged = true;
         } catch (claudeErr: any) {
@@ -328,7 +383,7 @@ app.post('/api/chat', async (req: Request, res: Response) => {
         provider: effectiveProvider,
         model:
           effectiveModel ||
-          (effectiveProvider === 'gemini' ? 'gemini-3.8-flash' : 'claude-3-5-sonnet-20241022'),
+          (effectiveProvider === 'gemini' ? 'gemini-2.5-flash' : 'claude-3-5-sonnet-latest'),
         reason: routingReason,
         interchanged: wasInterchanged,
       },
@@ -366,7 +421,7 @@ app.post('/api/tts', async (req: Request, res: Response) => {
     if (ai) {
       try {
         const response = await ai.models.generateContent({
-          model: 'gemini-3.8-flash-lite-tts',
+          model: 'gemini-2.5-flash-preview-tts',
           contents: [
             {
               role: 'user',
