@@ -222,7 +222,7 @@ export default function App() {
     }
   }, [aiProvider]);
 
-  // Setup Web Speech recognition with Autonomous Continuous Listening mode
+  // Prepare speech recognition, but only start it after the user presses the mic button.
   useEffect(() => {
     const SpeechRecognition =
       (window as any).SpeechRecognition ||
@@ -241,9 +241,7 @@ export default function App() {
 
       recognition.onresult = (event: any) => {
         const transcript = event.results[0][0].transcript;
-        if (transcript) {
-          handleSendMessage(transcript);
-        }
+        if (transcript) handleSendMessage(transcript);
       };
 
       recognition.onerror = () => {
@@ -254,29 +252,11 @@ export default function App() {
       recognition.onend = () => {
         setIsListening(false);
         if (!isSpeaking) setCurrentMood('neutral');
-
-        // If Autonomous Hands-Free Mode is enabled and not speaking, automatically resume listening!
-        if (isAutonomousMode && !isSpeaking && !isProcessing) {
-          setTimeout(() => {
-            try {
-              recognition.start();
-            } catch {}
-          }, 400);
-        }
       };
 
       recognitionRef.current = recognition;
     }
-  }, [isSpeaking, isProcessing, isAutonomousMode]);
-
-  // Start autonomous continuous listening when enabled
-  useEffect(() => {
-    if (isAutonomousMode && recognitionRef.current && !isListening && !isSpeaking && !isProcessing) {
-      try {
-        recognitionRef.current.start();
-      } catch {}
-    }
-  }, [isAutonomousMode, isSpeaking, isProcessing, isListening]);
+  }, [isSpeaking]);
 
   // Fast Voice synthesis: Gemini Voice or Custom System Voice
   const speakText = useCallback(
@@ -475,16 +455,6 @@ export default function App() {
     const pick = interactiveRemarks[Math.floor(Math.random() * interactiveRemarks.length)];
     speakText(pick);
 
-    // Also engage listening seamlessly if not already listening
-    if (recognitionRef.current && !isListening) {
-      setTimeout(() => {
-        try {
-          recognitionRef.current.start();
-        } catch {
-          // Recognition already running or active
-        }
-      }, 400);
-    }
   };
 
   const toggleMic = () => {
@@ -552,25 +522,6 @@ export default function App() {
         </div>
 
         <div className="flex min-w-0 max-w-[calc(100vw-5rem)] shrink-0 items-center justify-start gap-1 sm:gap-2 overflow-x-auto no-scrollbar pb-1 -mb-1 [&>button]:shrink-0">
-          {/* Autonomous Multi-AI Engine Badge (Interchanges AIs on its own) */}
-          <button
-            onClick={() => setShowAiModal(true)}
-            className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/30 text-cyan-200 text-xs transition-all cursor-pointer backdrop-blur-md"
-            title={`Autonomous Multi-AI Engine: ${activeAiRouting.reason}. Click to view model routing details.`}
-            aria-label="Autonomous AI Engine settings"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-cyan-400 animate-pulse" />
-            <span className="text-[11px] font-medium tracking-wide">
-              {aiProvider === 'auto'
-                ? activeAiRouting.provider === 'claude'
-                  ? 'Auto · Claude 3.5'
-                  : 'Auto · Gemini 3.8'
-                : aiProvider === 'gemini'
-                ? 'Gemini 3.8'
-                : 'Claude 3.5'}
-            </span>
-          </button>
-
           {/* Voice Selector Button (Use My Voice / Gemini Voice) */}
           <button
             onClick={() => setShowVoiceModal(true)}
@@ -735,11 +686,10 @@ export default function App() {
             placeholder={
               isListening
                 ? 'Listening to your voice...'
-                : isAutonomousMode
-                ? 'Autonomous live listening active...'
-                : isCameraActive
+              : isCameraActive
                 ? 'Talk to Rollins (Vision on)...'
                 : 'Talk to Rollins...'
+
             }
             disabled={isProcessing}
             className="min-w-0 flex-1 bg-transparent border-none outline-none px-2 sm:px-3 text-sm text-white placeholder-white/40"
