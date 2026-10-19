@@ -74,8 +74,8 @@ app.get('/api/status', (_req: Request, res: Response) => {
     ttsQuotaCoolingDown: Date.now() < ttsQuotaExhaustedUntil,
     timestamp: Date.now(),
     uptimeSec: process.uptime(),
-    activeModel: 'gemini-3.8-flash',
-    ttsModel: 'gemini-3.8-flash-lite-tts',
+    activeModel: 'gemini-2.5-flash',
+    ttsModel: 'gemini-2.5-flash-preview-tts',
   });
 });
 
@@ -125,17 +125,17 @@ app.post('/api/chat', async (req: Request, res: Response) => {
       routingReason = decision.reason;
     } else if (provider === 'gemini') {
       targetProvider = 'gemini';
-      targetModel = (!model || model === 'auto') ? 'gemini-3.8-flash' : model;
+      targetModel = (!model || model === 'auto') ? 'gemini-2.5-flash' : model;
       routingReason = 'User pinned to Gemini';
     } else if (provider === 'claude') {
       targetProvider = 'claude';
-      targetModel = (!model || model === 'auto') ? 'claude-3-5-sonnet-20241022' : model;
+      targetModel = (!model || model === 'auto') ? 'claude-3-5-sonnet-latest' : model;
       routingReason = 'User pinned to Claude';
     }
 
     // Safety guard: ensure targetModel is never 'auto' or invalid
     if (!targetModel || targetModel === 'auto') {
-      targetModel = targetProvider === 'claude' ? 'claude-3-5-sonnet-20241022' : 'gemini-3.8-flash';
+      targetModel = targetProvider === 'claude' ? 'claude-3-5-sonnet-latest' : 'gemini-2.5-flash';
     }
 
     let effectiveProvider = targetProvider;
@@ -145,7 +145,7 @@ app.post('/api/chat', async (req: Request, res: Response) => {
     // Helper: Execute Claude with credit error detection
     const runClaude = async (mod?: string): Promise<string> => {
       if (!anthropic || anthropicCreditsExhausted) return '';
-      const claudeModel = (!mod || mod === 'auto') ? 'claude-3-5-sonnet-20241022' : mod;
+      const claudeModel = (!mod || mod === 'auto') ? 'claude-3-5-sonnet-latest' : mod;
       const claudeMessages: any[] = history.slice(-6).map((h) => ({
         role: h.role === 'assistant' ? 'assistant' : 'user',
         content: h.text,
@@ -224,7 +224,7 @@ app.post('/api/chat', async (req: Request, res: Response) => {
       ];
 
       // CRITICAL: Ensure model name is never 'auto'
-      const modelToUse = (!mod || mod === 'auto') ? 'gemini-3.8-flash' : mod;
+      const modelToUse = (!mod || mod === 'auto') ? 'gemini-2.5-flash' : mod;
 
       try {
         const response = await ai.models.generateContent({
@@ -268,10 +268,10 @@ app.post('/api/chat', async (req: Request, res: Response) => {
       // If Claude failed or didn't return, seamlessly interchange to Gemini
       if (!rawReply && ai) {
         try {
-          rawReply = await runGemini('gemini-3.8-flash');
+          rawReply = await runGemini('gemini-2.5-flash');
           effectiveProvider = 'gemini';
-          effectiveModel = 'gemini-3.8-flash';
-          routingReason = 'Autonomously interchanged to Gemini 3.8 Flash failover';
+          effectiveModel = 'gemini-2.5-flash';
+          routingReason = 'Autonomously interchanged to Gemini 2.5 Flash failover';
         } catch (geminiErr: any) {
           console.warn('[ROLLINS] Gemini failover error:', geminiErr?.message || geminiErr);
         }
@@ -281,7 +281,7 @@ app.post('/api/chat', async (req: Request, res: Response) => {
       if (targetProvider === 'claude' && (anthropicCreditsExhausted || !anthropic)) {
         wasInterchanged = true;
         effectiveProvider = 'gemini';
-        targetModel = 'gemini-3.8-flash';
+        targetModel = 'gemini-2.5-flash';
         routingReason = 'Autonomously routed to Gemini (Claude credits exhausted)';
       }
 
@@ -295,9 +295,9 @@ app.post('/api/chat', async (req: Request, res: Response) => {
       // If Gemini failed or didn't return, seamlessly interchange to Claude ONLY if Claude is available with credits
       if (!rawReply && anthropic && !anthropicCreditsExhausted) {
         try {
-          rawReply = await runClaude('claude-3-5-sonnet-20241022');
+          rawReply = await runClaude('claude-3-5-sonnet-latest');
           effectiveProvider = 'claude';
-          effectiveModel = 'claude-3-5-sonnet-20241022';
+          effectiveModel = 'claude-3-5-sonnet-latest';
           routingReason = 'Autonomously interchanged to Claude 3.5 failover';
           wasInterchanged = true;
         } catch (claudeErr: any) {
@@ -328,7 +328,7 @@ app.post('/api/chat', async (req: Request, res: Response) => {
         provider: effectiveProvider,
         model:
           effectiveModel ||
-          (effectiveProvider === 'gemini' ? 'gemini-3.8-flash' : 'claude-3-5-sonnet-20241022'),
+          (effectiveProvider === 'gemini' ? 'gemini-2.5-flash' : 'claude-3-5-sonnet-latest'),
         reason: routingReason,
         interchanged: wasInterchanged,
       },
@@ -366,7 +366,7 @@ app.post('/api/tts', async (req: Request, res: Response) => {
     if (ai) {
       try {
         const response = await ai.models.generateContent({
-          model: 'gemini-3.8-flash-lite-tts',
+          model: 'gemini-2.5-flash-preview-tts',
           contents: [
             {
               role: 'user',
