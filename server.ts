@@ -2,6 +2,7 @@ import express, { Request, Response } from 'express';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
 import Anthropic from '@anthropic-ai/sdk';
+import { createGateway, generateText } from 'ai';
 import dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -46,6 +47,14 @@ if (apiKey && apiKey !== 'MY_GEMINI_API_KEY') {
 }
 
 // Initialize Anthropic Claude client
+const gatewayKey = process.env.VERCEL_AI_GATEWAY_KEY || process.env.AI_GATEWAY_API_KEY;
+const gateway = gatewayKey ? createGateway({ apiKey: gatewayKey }) : null;
+const gatewayModel = process.env.VERCEL_AI_GATEWAY_MODEL || 'google/gemini-3-flash';
+
+if (gateway) {
+  console.log(`[ROLLINS] Vercel AI Gateway initialized with ${gatewayModel}.`);
+}
+
 const anthropicKey = process.env.ANTHROPIC_API_KEY;
 let anthropic: Anthropic | null = null;
 
@@ -70,11 +79,12 @@ app.get('/api/status', (_req: Request, res: Response) => {
     status: 'ONLINE',
     callsign: 'ROLLINS // MARK-VII',
     geminiOnline: !!ai,
+    gatewayOnline: !!gateway,
     claudeOnline: !!anthropic && !anthropicCreditsExhausted,
     ttsQuotaCoolingDown: Date.now() < ttsQuotaExhaustedUntil,
     timestamp: Date.now(),
     uptimeSec: process.uptime(),
-    activeModel: 'gemini-2.5-flash',
+    activeModel: gateway ? gatewayModel : 'gemini-2.5-flash',
     ttsModel: 'gemini-2.5-flash-preview-tts',
   });
 });
@@ -138,7 +148,7 @@ app.post('/api/chat', async (req: Request, res: Response) => {
       targetModel = targetProvider === 'claude' ? 'claude-3-5-sonnet-latest' : 'gemini-2.5-flash';
     }
 
-    let effectiveProvider = targetProvider;
+    let effectiveProvider: string = targetProvider;
     let effectiveModel = targetModel;
     let wasInterchanged = false;
 
@@ -256,8 +266,53 @@ app.post('/api/chat', async (req: Request, res: Response) => {
       }
     };
 
+    // Prioritize Vercel AI Gateway: one responsive model route with provider-side failover.
+    const runGateway = async (): Promise<string> => {
+      if (!gateway) return '';
+      const messages = history.slice(-6).map((h) => ({
+        role: h.role,
+        content: h.text,
+      })) as Array<{ role: 'user' | 'assistant'; content: string }>;
+      const userContent = imageBase64
+        ? [
+            { type: 'text' as const, text: message },
+            {
+              type: 'image' as const,
+              image: imageBase64,
+            },
+          ]
+        : message;
+      const result = await generateText({
+        model: gateway(gatewayModel),
+        system: systemPrompt,
+        messages: [...messages, { role: 'user', content: userContent }],
+        temperature: 0.7,
+        maxOutputTokens: 300,
+        providerOptions: {
+          gateway: {
+            models: [gatewayModel, 'google/gemini-2.5-flash', 'openai/gpt-4.1-mini'],
+            order: ['google', 'openai', 'anthropic'],
+            serviceTier: 'priority',
+          },
+        },
+      });
+      return result.text;
+    };
+
+    if (gateway) {
+      try {
+        rawReply = await runGateway();
+        effectiveProvider = 'vercel-ai-gateway';
+        effectiveModel = gatewayModel;
+        routingReason = 'Vercel AI Gateway priority route';
+      } catch (gatewayErr: any) {
+        console.warn('[ROLLINS] Vercel AI Gateway unavailable, using direct provider failover:', gatewayErr?.message || gatewayErr);
+        wasInterchanged = true;
+      }
+    }
+
     // Execute according to autonomous target provider, with dynamic interchanging
-    if (targetProvider === 'claude' && !anthropicCreditsExhausted && anthropic) {
+    if (!rawReply && targetProvider === 'claude' && !anthropicCreditsExhausted && anthropic) {
       try {
         rawReply = await runClaude(targetModel);
       } catch (err: any) {
@@ -276,7 +331,7 @@ app.post('/api/chat', async (req: Request, res: Response) => {
           console.warn('[ROLLINS] Gemini failover error:', geminiErr?.message || geminiErr);
         }
       }
-    } else {
+    } else if (!rawReply) {
       // Primary is Gemini (or Claude credits were already known to be exhausted)
       if (targetProvider === 'claude' && (anthropicCreditsExhausted || !anthropic)) {
         wasInterchanged = true;
