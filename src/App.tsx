@@ -527,7 +527,7 @@ export default function App() {
   const latestAssistantMessage = [...messages].reverse().find((m) => m.role === 'assistant');
 
   return (
-    <div className="relative w-screen h-screen bg-[#000000] text-white flex flex-col items-center justify-between overflow-hidden select-none">
+    <div className="relative w-full min-h-[100dvh] h-[100dvh] bg-[#000000] text-white flex flex-col items-center justify-between overflow-hidden select-none">
       {/* Hidden camera video element */}
       <video
         ref={videoRef}
@@ -538,7 +538,7 @@ export default function App() {
       />
 
       {/* Top minimal action bar */}
-      <div className="w-full flex items-center justify-between p-4 sm:p-6 z-20">
+      <div className="w-full flex items-start sm:items-center justify-between gap-3 px-3 py-3 sm:p-6 z-20 safe-area-top">
         <div className="flex items-center gap-2">
           <span className="text-xs text-white/70 tracking-wider font-semibold">
             ROLLINS
@@ -551,7 +551,7 @@ export default function App() {
           )}
         </div>
 
-        <div className="flex items-center gap-1.5 sm:gap-2">
+        <div className="flex min-w-0 max-w-[calc(100vw-5rem)] shrink-0 items-center justify-start gap-1 sm:gap-2 overflow-x-auto no-scrollbar pb-1 -mb-1 [&>button]:shrink-0">
           {/* Autonomous Multi-AI Engine Badge (Interchanges AIs on its own) */}
           <button
             onClick={() => setShowAiModal(true)}
@@ -660,7 +660,7 @@ export default function App() {
       </div>
 
       {/* Main Center Stage: Pure Heybot Face with Sentient Wandering & Camera Tracking */}
-      <div className="flex-1 w-full flex flex-col items-center justify-center relative z-10 px-4">
+      <div className="flex-1 min-h-0 w-full flex flex-col items-center justify-center relative z-10 px-3 sm:px-4 py-2">
         <RollinsFace
           mood={currentMood}
           isSpeaking={isSpeaking}
@@ -699,7 +699,7 @@ export default function App() {
       </div>
 
       {/* Bottom Minimal Input Pill */}
-      <div className="w-full max-w-md px-4 pb-6 sm:pb-8 z-20">
+      <div className="w-full max-w-md px-3 sm:px-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-8 z-20">
         {cameraError && (
           <div className="text-[11px] text-amber-400/80 text-center mb-2">
             {cameraError}
@@ -742,7 +742,7 @@ export default function App() {
                 : 'Talk to Rollins...'
             }
             disabled={isProcessing}
-            className="flex-1 bg-transparent border-none outline-none px-3 text-sm text-white placeholder-white/40"
+            className="min-w-0 flex-1 bg-transparent border-none outline-none px-2 sm:px-3 text-sm text-white placeholder-white/40"
           />
 
           {/* Send Button */}

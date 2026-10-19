@@ -187,14 +187,14 @@ export const RollinsFace: React.FC<RollinsFaceProps> = ({
       role="button"
       tabIndex={0}
       aria-label="Rollins face. Click to interact."
-      className="relative flex items-center justify-center cursor-pointer select-none outline-none touch-none py-4"
+      className="relative w-full max-w-[min(82vw,28rem)] flex items-center justify-center cursor-pointer select-none outline-none touch-none py-4"
     >
       {/* Ambient Floor Shadow Grounding */}
       <div className="absolute -bottom-6 w-48 sm:w-64 h-10 bg-black/95 rounded-[50%] blur-md pointer-events-none" />
 
       {/* THE HEYBOT MATTE WHITE ORB (Pure & Uncluttered) */}
       <div
-        className={`relative w-48 h-48 sm:w-64 sm:h-64 rounded-full flex items-center justify-center transition-all duration-300 ${
+        className={`relative aspect-square w-[clamp(11rem,52vw,16rem)] rounded-full flex items-center justify-center transition-all duration-300 ${
           tapBounce ? 'scale-95' : 'scale-100'
         } ${isSpeaking ? 'animate-pulse-soft' : ''}`}
         style={{
