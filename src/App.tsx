@@ -179,6 +179,7 @@ export default function App() {
 
   // Audio references
   const currentAudioRef = useRef<HTMLAudioElement | null>(null);
+  const speechCycleRef = useRef(0);
   const recognitionRef = useRef<any>(null);
 
   // Autonomous Sentience Hook
@@ -300,8 +301,10 @@ export default function App() {
   // Fast Voice synthesis: Gemini Voice or Custom System Voice
   const speakText = useCallback(
     async (text: string, forceVoice?: string) => {
-      if (!ttsEnabled) return;
+      const cleanText = text.replace(/\[MOOD:[^\]]+\]/gi, '').trim();
+      if (!ttsEnabled || !cleanText) return;
 
+      const speechCycle = ++speechCycleRef.current;
       if (currentAudioRef.current) {
         currentAudioRef.current.pause();
         currentAudioRef.current = null;
@@ -323,16 +326,17 @@ export default function App() {
           return;
         }
 
-        const cleanText = text.replace(/\[MOOD:[^\]]+\]/gi, '').slice(0, 350);
-        const utterance = new SpeechSynthesisUtterance(cleanText);
+        const utterance = new SpeechSynthesisUtterance(cleanText.slice(0, 350));
         utterance.voice = voiceObj;
         utterance.pitch = 0.95;
         utterance.rate = 1.0;
         utterance.onend = () => {
+          if (speechCycle !== speechCycleRef.current) return;
           setIsSpeaking(false);
           setCurrentMood('neutral');
         };
         utterance.onerror = () => {
+          if (speechCycle !== speechCycleRef.current) return;
           setIsSpeaking(false);
           setCurrentMood('neutral');
         };
@@ -360,16 +364,18 @@ export default function App() {
         if (res.ok) {
           const data = await res.json();
           window.clearTimeout(timeout);
-          if (data.audioBase64) {
+          if (data.audioBase64 && speechCycle === speechCycleRef.current) {
             // Gemini returns raw 16-bit PCM. Always wrap it as WAV for Safari, iOS, and Android.
             const audio = new Audio(pcmBase64ToWavDataUrl(data.audioBase64));
             audio.preload = 'auto';
             currentAudioRef.current = audio;
             audio.onended = () => {
+              if (speechCycle !== speechCycleRef.current) return;
               setIsSpeaking(false);
               setCurrentMood('neutral');
             };
             audio.onerror = () => {
+              if (speechCycle !== speechCycleRef.current) return;
               setIsSpeaking(false);
               setCurrentMood('neutral');
             };
