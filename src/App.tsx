@@ -42,6 +42,9 @@ const STORAGE_KEY_MEMORIES = 'rollins_memory_core_v5';
 const STORAGE_KEY_VOICE = 'rollins_voice_pref_v5';
 const STORAGE_KEY_AI_PROVIDER = 'rollins_ai_provider_v5';
 
+// Keep the active browser utterance strongly reachable for the entire speech cycle.
+let currentUtterance: SpeechSynthesisUtterance | null = null;
+
 const GEMINI_VOICES = [
   { id: 'Zephyr', name: 'Zephyr (Chill & Smooth)', desc: 'Relaxed, modern conversational tone (Recommended)' },
   { id: 'Kore', name: 'Kore (Warm & Soothing)', desc: 'Calm, gentle companion' },
@@ -311,6 +314,7 @@ export default function App() {
       }
       if ('speechSynthesis' in window) {
         window.speechSynthesis.cancel();
+        currentUtterance = null;
       }
 
       setIsSpeaking(true);
@@ -326,22 +330,26 @@ export default function App() {
           return;
         }
 
-        const utterance = new SpeechSynthesisUtterance(cleanText.slice(0, 350));
-        utterance.voice = voiceObj;
-        utterance.pitch = 0.95;
-        utterance.rate = 1.0;
-        utterance.onend = () => {
+        // Cancel again immediately before creating the single utterance for this response.
+        window.speechSynthesis.cancel();
+        currentUtterance = new SpeechSynthesisUtterance(cleanText.slice(0, 350));
+        currentUtterance.voice = voiceObj;
+        currentUtterance.pitch = voicePitch;
+        currentUtterance.rate = voiceRate;
+        currentUtterance.onend = () => {
           if (speechCycle !== speechCycleRef.current) return;
+          currentUtterance = null;
           setIsSpeaking(false);
           setCurrentMood('neutral');
         };
-        utterance.onerror = () => {
+        currentUtterance.onerror = () => {
           if (speechCycle !== speechCycleRef.current) return;
+          currentUtterance = null;
           setIsSpeaking(false);
           setCurrentMood('neutral');
         };
 
-        window.speechSynthesis.speak(utterance);
+        window.speechSynthesis.speak(currentUtterance);
         return;
       }
 
@@ -371,11 +379,13 @@ export default function App() {
             currentAudioRef.current = audio;
             audio.onended = () => {
               if (speechCycle !== speechCycleRef.current) return;
+              currentAudioRef.current = null;
               setIsSpeaking(false);
               setCurrentMood('neutral');
             };
             audio.onerror = () => {
               if (speechCycle !== speechCycleRef.current) return;
+              currentAudioRef.current = null;
               setIsSpeaking(false);
               setCurrentMood('neutral');
             };
