@@ -109,7 +109,13 @@ export default function App() {
       return 'Zephyr';
     }
   });
-  const [selectedSystemVoiceURI, setSelectedSystemVoiceURI] = useState<string>('');
+  const [selectedSystemVoiceURI, setSelectedSystemVoiceURI] = useState<string>(() => {
+  try {
+    return localStorage.getItem('rollins_system_voice_uri_v5') || '';
+  } catch {
+    return '';
+  }
+});
   const [voicePitch, setVoicePitch] = useState<number>(1.0);
   const [voiceRate, setVoiceRate] = useState<number>(1.05); // Snappy, responsive speech rate
   const [systemVoices, setSystemVoices] = useState<SpeechSynthesisVoice[]>([]);
@@ -194,18 +200,30 @@ export default function App() {
     onAutonomousThought: handleAutonomousThought,
   });
 
-  // Load system voices available on device
+  // Load device voices without replacing the user's selected voice.
   useEffect(() => {
-    if ('speechSynthesis' in window) {
-      const loadVoices = () => {
-        const v = window.speechSynthesis.getVoices();
-        setSystemVoices(v);
-        if (v.length > 0 && !selectedSystemVoiceURI) {
-          setSelectedSystemVoiceURI(v[0].voiceURI);
-        }
-      };
-      loadVoices();
-      window.speechSynthesis.onvoiceschanged = loadVoices;
+    if (!('speechSynthesis' in window)) return;
+
+    const loadVoices = () => {
+      const voices = window.speechSynthesis.getVoices();
+      setSystemVoices(voices);
+      setSelectedSystemVoiceURI((current) => {
+        if (current && voices.some((voice) => voice.voiceURI === current)) return current;
+        const preferred = voices.find((voice) => voice.default) || voices.find((voice) => voice.lang.startsWith(navigator.language.split('-')[0])) || voices[0];
+        return preferred?.voiceURI || current;
+      });
+    };
+
+    loadVoices();
+    window.speechSynthesis.addEventListener('voiceschanged', loadVoices);
+    return () => window.speechSynthesis.removeEventListener('voiceschanged', loadVoices);
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('rollins_system_voice_uri_v5', selectedSystemVoiceURI);
+    } catch {
+      // Voice selection still works when storage is unavailable.
     }
   }, [selectedSystemVoiceURI]);
 
@@ -330,9 +348,9 @@ export default function App() {
           const data = await res.json();
           window.clearTimeout(timeout);
           if (data.audioBase64) {
-            const audio = new Audio(data.mimeType?.includes('wav')
-              ? `data:${data.mimeType};base64,${data.audioBase64}`
-              : pcmBase64ToWavDataUrl(data.audioBase64));
+            // Gemini returns raw 16-bit PCM. Always wrap it as WAV for Safari, iOS, and Android.
+            const audio = new Audio(pcmBase64ToWavDataUrl(data.audioBase64));
+            audio.preload = 'auto';
             currentAudioRef.current = audio;
             audio.onended = () => {
               setIsSpeaking(false);
@@ -363,6 +381,8 @@ export default function App() {
     const utterance = new SpeechSynthesisUtterance(cleanText);
     utterance.rate = voiceRate;
     utterance.pitch = voicePitch;
+    const voiceObj = systemVoices.find((voice) => voice.voiceURI === selectedSystemVoiceURI);
+    if (voiceObj) utterance.voice = voiceObj;
 
     utterance.onend = () => {
       setIsSpeaking(false);
@@ -373,6 +393,8 @@ export default function App() {
       setCurrentMood('neutral');
     };
 
+    // Some mobile browsers leave the engine paused after a previous utterance.
+    window.speechSynthesis.resume();
     window.speechSynthesis.speak(utterance);
   };
 

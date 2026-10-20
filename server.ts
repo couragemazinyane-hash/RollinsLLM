@@ -449,7 +449,8 @@ app.post('/api/tts', async (req: Request, res: Response) => {
         if (base64Audio) {
           res.json({
             audioBase64: base64Audio,
-            mimeType: 'audio/wav',
+            // Gemini TTS returns raw signed 16-bit PCM at 24 kHz; the client wraps it as WAV.
+            mimeType: 'audio/pcm;rate=24000',
           });
           return;
         }
