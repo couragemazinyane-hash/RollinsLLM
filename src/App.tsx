@@ -116,8 +116,8 @@ export default function App() {
     return '';
   }
 });
-  const [voicePitch, setVoicePitch] = useState<number>(1.0);
-  const [voiceRate, setVoiceRate] = useState<number>(1.05); // Snappy, responsive speech rate
+  const [voicePitch, setVoicePitch] = useState<number>(0.95);
+  const [voiceRate, setVoiceRate] = useState<number>(1.0);
   const [systemVoices, setSystemVoices] = useState<SpeechSynthesisVoice[]>([]);
 
   // AI Provider preference (Default: 'auto' for autonomous interchanging)
@@ -200,21 +200,28 @@ export default function App() {
     onAutonomousThought: handleAutonomousThought,
   });
 
-  // Load device voices without replacing the user's selected voice.
+  // Resolve the host device's local voice library before allowing speech.
   useEffect(() => {
     if (!('speechSynthesis' in window)) return;
 
-    const loadVoices = () => {
-      const voices = window.speechSynthesis.getVoices();
+    const loadVoices = async () => {
+      await Promise.resolve();
+      const voices = window.speechSynthesis.getVoices().filter(Boolean);
+      if (!voices.length) return;
+
       setSystemVoices(voices);
       setSelectedSystemVoiceURI((current) => {
         if (current && voices.some((voice) => voice.voiceURI === current)) return current;
-        const preferred = voices.find((voice) => voice.default) || voices.find((voice) => voice.lang.startsWith(navigator.language.split('-')[0])) || voices[0];
+        const language = navigator.language.toLowerCase().split('-')[0];
+        const preferred = voices.find((voice) => /neural|natural|premium|enhanced/i.test(`${voice.name} ${voice.voiceURI}`))
+          || voices.find((voice) => voice.lang.toLowerCase().startsWith(language))
+          || voices.find((voice) => voice.default)
+          || voices[0];
         return preferred?.voiceURI || current;
       });
     };
 
-    loadVoices();
+    void loadVoices();
     window.speechSynthesis.addEventListener('voiceschanged', loadVoices);
     return () => window.speechSynthesis.removeEventListener('voiceschanged', loadVoices);
   }, []);
@@ -305,16 +312,22 @@ export default function App() {
 
       setIsSpeaking(true);
 
-      // If user chose System/Device voice
+      // Device speech is opt-in and only uses the explicitly selected local voice.
       if (voiceType === 'system' && 'speechSynthesis' in window) {
+        await Promise.resolve();
+        const localVoices = window.speechSynthesis.getVoices().filter(Boolean);
+        const voiceObj = localVoices.find((voice) => voice.voiceURI === selectedSystemVoiceURI);
+        if (!voiceObj) {
+          setIsSpeaking(false);
+          setCurrentMood('neutral');
+          return;
+        }
+
         const cleanText = text.replace(/\[MOOD:[^\]]+\]/gi, '').slice(0, 350);
         const utterance = new SpeechSynthesisUtterance(cleanText);
-        utterance.pitch = voicePitch;
-        utterance.rate = voiceRate;
-
-        const voiceObj = systemVoices.find((v) => v.voiceURI === selectedSystemVoiceURI);
-        if (voiceObj) utterance.voice = voiceObj;
-
+        utterance.voice = voiceObj;
+        utterance.pitch = 0.95;
+        utterance.rate = 1.0;
         utterance.onend = () => {
           setIsSpeaking(false);
           setCurrentMood('neutral');
@@ -357,46 +370,22 @@ export default function App() {
               setCurrentMood('neutral');
             };
             audio.onerror = () => {
-              fallbackWebSpeech(text);
+              setIsSpeaking(false);
+              setCurrentMood('neutral');
             };
             await audio.play();
             return;
           }
         }
       } catch (e) {
-        console.warn('TTS request error, using WebSpeech fallback:', e);
+        console.warn('TTS request error:', e);
       }
 
-      fallbackWebSpeech(text);
+      setIsSpeaking(false);
+      setCurrentMood('neutral');
     },
     [ttsEnabled, voiceType, selectedGeminiVoice, selectedSystemVoiceURI, voicePitch, voiceRate, systemVoices]
   );
-
-  const fallbackWebSpeech = (text: string) => {
-    if (!('speechSynthesis' in window)) {
-      setIsSpeaking(false);
-      return;
-    }
-    const cleanText = text.replace(/\[MOOD:[^\]]+\]/gi, '').slice(0, 300);
-    const utterance = new SpeechSynthesisUtterance(cleanText);
-    utterance.rate = voiceRate;
-    utterance.pitch = voicePitch;
-    const voiceObj = systemVoices.find((voice) => voice.voiceURI === selectedSystemVoiceURI);
-    if (voiceObj) utterance.voice = voiceObj;
-
-    utterance.onend = () => {
-      setIsSpeaking(false);
-      setCurrentMood('neutral');
-    };
-    utterance.onerror = () => {
-      setIsSpeaking(false);
-      setCurrentMood('neutral');
-    };
-
-    // Some mobile browsers leave the engine paused after a previous utterance.
-    window.speechSynthesis.resume();
-    window.speechSynthesis.speak(utterance);
-  };
 
   // Ultra-Fast & Responsive dispatch message to Rollins with selected AI Provider
   const handleSendMessage = async (textToSend: string) => {
